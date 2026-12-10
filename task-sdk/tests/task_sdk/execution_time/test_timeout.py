@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import os
 import signal
+import time
 from unittest import mock
 
 import pytest
@@ -146,3 +147,24 @@ class TestTimeoutPosix:
             signal.setitimer(signal.ITIMER_REAL, 0)
 
         assert len(get_timeout_lines(captured_logs)) == 1
+
+    @requires_sigalrm
+    def test_enclosing_timeout_still_fires_after_an_inner_block_ends(self):
+        with pytest.raises(AirflowTaskTimeout, match="outer"), TimeoutPosix(0.2, error_message="outer"):
+            with TimeoutPosix(60, error_message="inner"):
+                pass
+            time.sleep(5)
+
+    @requires_sigalrm
+    def test_enclosing_timeout_fires_first_when_it_has_less_time_left(self):
+        with pytest.raises(AirflowTaskTimeout, match="outer"), TimeoutPosix(0.2, error_message="outer"):
+            with TimeoutPosix(60, error_message="inner"):
+                time.sleep(5)
+
+    @requires_sigalrm
+    def test_previous_sigalrm_handler_is_restored(self):
+        previous = signal.getsignal(signal.SIGALRM)
+        with TimeoutPosix(60):
+            pass
+
+        assert signal.getsignal(signal.SIGALRM) is previous
