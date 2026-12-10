@@ -36,6 +36,26 @@ def get_timeout_lines(captured_logs: list[dict]) -> list[dict]:
     return [entry for entry in captured_logs if entry["event"] == "Process timed out"]
 
 
+@contextlib.contextmanager
+def without_enclosing_timeout():
+    """
+    Pause any SIGALRM timer armed around the test, such as the test runner's own per-test timeout.
+
+    TimeoutPosix leaves an enclosing timer in charge when that timer fires first, so a test that
+    raises SIGALRM itself would reach the runner's handler instead of the one under test.
+    """
+    handler = signal.getsignal(signal.SIGALRM)
+    delay, interval = signal.setitimer(signal.ITIMER_REAL, 0)
+    paused_at = time.monotonic()
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGALRM, handler)
+        if delay:
+            remaining = max(delay - (time.monotonic() - paused_at), 0.001)
+            signal.setitimer(signal.ITIMER_REAL, remaining, interval)
+
+
 class TestTimeoutPosix:
     """Mirror of TestTimeoutWithTraceback in airflow-core/tests/unit/utils/test_timeout_traceback.py."""
 
@@ -99,6 +119,7 @@ class TestTimeoutPosix:
                 logged_while_held.append(bool(get_timeout_lines(captured_logs)))
 
         with (
+            without_enclosing_timeout(),
             pytest.raises(AirflowTaskTimeout, match="boom"),
             TimeoutPosix(seconds=60, error_message="boom"),
             held_by_the_main_thread(),
@@ -120,40 +141,45 @@ class TestTimeoutPosix:
     @requires_sigalrm
     def test_reused_instance_logs_only_the_block_that_timed_out(self, captured_logs):
         tp = TimeoutPosix(seconds=60, error_message="boom")
-        with pytest.raises(AirflowTaskTimeout, match="boom"), tp:
-            signal.raise_signal(signal.SIGALRM)
+        with without_enclosing_timeout():
+            with pytest.raises(AirflowTaskTimeout, match="boom"), tp:
+                signal.raise_signal(signal.SIGALRM)
 
-        with tp:
-            pass
+            with tp:
+                pass
 
         assert len(get_timeout_lines(captured_logs)) == 1
 
     @requires_sigalrm
     def test_timeout_landing_while_the_timer_is_disarmed_is_still_logged(self, captured_logs):
         tp = TimeoutPosix(seconds=60, error_message="boom")
-        tp.__enter__()
-        try:
-            with (
-                mock.patch.object(
-                    signal,
-                    "setitimer",
-                    autospec=True,
-                    side_effect=lambda *args: signal.raise_signal(signal.SIGALRM),
-                ),
-                pytest.raises(AirflowTaskTimeout, match="boom"),
-            ):
-                tp.__exit__(None, None, None)
-        finally:
-            signal.setitimer(signal.ITIMER_REAL, 0)
+        with without_enclosing_timeout():
+            tp.__enter__()
+            try:
+                with (
+                    mock.patch.object(
+                        signal,
+                        "setitimer",
+                        autospec=True,
+                        side_effect=lambda *args: signal.raise_signal(signal.SIGALRM),
+                    ),
+                    pytest.raises(AirflowTaskTimeout, match="boom"),
+                ):
+                    tp.__exit__(None, None, None)
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
 
         assert len(get_timeout_lines(captured_logs)) == 1
 
     @requires_sigalrm
     def test_enclosing_timeout_still_fires_after_an_inner_block_ends(self):
-        with pytest.raises(AirflowTaskTimeout, match="outer"), TimeoutPosix(0.2, error_message="outer"):
+        def end_an_inner_block_then_wait():
             with TimeoutPosix(60, error_message="inner"):
                 pass
             time.sleep(5)
+
+        with pytest.raises(AirflowTaskTimeout, match="outer"), TimeoutPosix(0.2, error_message="outer"):
+            end_an_inner_block_then_wait()
 
     @requires_sigalrm
     def test_enclosing_timeout_fires_first_when_it_has_less_time_left(self):

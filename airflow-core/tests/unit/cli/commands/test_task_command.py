@@ -387,7 +387,9 @@ class TestCliTasks:
         clear_db_runs()
 
     @conf_vars({("core", "load_examples"): "true"})
-    @pytest.mark.execution_timeout(120)
+    # Parses every example Dag file in turn. Dag parsing used to cancel the per-test timer, so a
+    # lower limit here was never enforced.
+    @pytest.mark.execution_timeout(300)
     def test_cli_list_tasks(self, session):
         for dag in self.dagbag.iter_all_latest_version_dags(session=session):
             args = self.parser.parse_args(["tasks", "list", dag.dag_id])
