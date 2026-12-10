@@ -1580,8 +1580,12 @@ class TestPopenActivitySubprocessXComBackend:
         ) -> _PopenActivitySubprocess:
             monkeypatch.setattr("airflow.sdk.execution_time.xcom.XCom", xcom)
             ti = ti or _make_ti()
-            process = MagicMock(spec=ProcessTracker)
-            process.pid = 12345
+            process = MagicMock(
+                spec=ProcessTracker,
+                pid=12345,
+                ProcessNotFound=psutil.NoSuchProcess,
+                TimeoutExpired=subprocess.TimeoutExpired,
+            )
             proc = _PopenActivitySubprocess(
                 id=ti.id,
                 pid=12345,

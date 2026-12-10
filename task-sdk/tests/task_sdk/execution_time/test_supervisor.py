@@ -2389,9 +2389,7 @@ class TestWatchedSubprocessKill:
         watched_subprocess.selector.select.assert_not_called()
         assert mock_process.wait.call_args_list[0] == mock.call(timeout=5)
 
-    def test_service_subprocess_no_sockets_left_process_still_running(
-        self, watched_subprocess, mock_process
-    ):
+    def test_service_subprocess_no_sockets_left_process_still_running(self, watched_subprocess, mock_process):
         """If the process is still running after the wait, report it as alive."""
         watched_subprocess.selector.get_map.return_value = {}
         mock_process.wait.side_effect = psutil.TimeoutExpired(pid=12345, seconds=5)
