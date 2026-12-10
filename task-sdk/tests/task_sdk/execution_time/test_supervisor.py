@@ -2378,6 +2378,27 @@ class TestWatchedSubprocessKill:
 
         assert actual_timeout >= expected_min_timeout
 
+    def test_service_subprocess_waits_on_process_when_no_sockets_left(self, watched_subprocess, mock_process):
+        """With every socket closed, wait on the process instead of sleeping in an empty select()."""
+        watched_subprocess.selector.get_map.return_value = {}
+        mock_process.wait.return_value = 0
+
+        exit_code = watched_subprocess._service_subprocess(max_wait_time=5)
+
+        assert exit_code == 0
+        watched_subprocess.selector.select.assert_not_called()
+        assert mock_process.wait.call_args_list[0] == mock.call(timeout=5)
+
+    def test_service_subprocess_no_sockets_left_process_still_running(
+        self, watched_subprocess, mock_process
+    ):
+        """If the process is still running after the wait, report it as alive."""
+        watched_subprocess.selector.get_map.return_value = {}
+        mock_process.wait.side_effect = psutil.TimeoutExpired(pid=12345, seconds=5)
+
+        assert watched_subprocess._service_subprocess(max_wait_time=5) is None
+        watched_subprocess.selector.select.assert_not_called()
+
 
 @dataclass
 class ClientMock:

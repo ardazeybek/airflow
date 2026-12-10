@@ -1446,6 +1446,14 @@ class WatchedSubprocess:
         """
         # Ensure minimum timeout to prevent CPU spike with tight loop when timeout is 0 or negative
         timeout = max(0.01, max_wait_time)
+        if self._exit_code is None and not self.selector.get_map():
+            # Every socket is closed but the child has not exited yet. ``select()`` with nothing
+            # registered just sleeps for the whole timeout, so wait on the process instead to
+            # notice the exit straight away.
+            with contextlib.suppress(self._process.TimeoutExpired):
+                self._process.wait(timeout=timeout)
+            return self._check_subprocess_exit(raise_on_timeout=raise_on_timeout, expect_signal=expect_signal)
+
         events = self.selector.select(timeout=timeout)
         for key, _ in events:
             # Retrieve the handler responsible for processing this file object (e.g., stdout, stderr)
