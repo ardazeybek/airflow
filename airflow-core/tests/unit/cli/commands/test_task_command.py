@@ -387,13 +387,16 @@ class TestCliTasks:
         clear_db_runs()
 
     @conf_vars({("core", "load_examples"): "true"})
-    # Parses every example Dag file in turn. Dag parsing used to cancel the per-test timer, so a
-    # lower limit here was never enforced.
-    @pytest.mark.execution_timeout(300)
-    def test_cli_list_tasks(self, session):
+    @pytest.mark.execution_timeout(120)
+    def test_cli_list_tasks(self, session, capsys):
+        # Without a Dag, the command parses the whole bundle, so look one up that way only once.
+        task_command.task_list(self.parser.parse_args(["tasks", "list", self.dag_id]))
+        assert "print_the_context" in capsys.readouterr().out.split()
+
         for dag in self.dagbag.iter_all_latest_version_dags(session=session):
             args = self.parser.parse_args(["tasks", "list", dag.dag_id])
-            task_command.task_list(args)
+            task_command.task_list(args, dag=dag)
+            assert capsys.readouterr().out.split() == sorted(dag.task_ids)
 
     def test_test(self):
         """Test the `airflow test` command"""
